@@ -594,6 +594,28 @@ img{max-width:100%;display:block}
 .trip-empty-hint{font-size:13px;color:var(--text-3)}
 .trip-section-head{font-size:15px;font-weight:600;color:var(--primary);margin:18px 0 10px;padding:8px 12px;background:var(--primary-light);border-radius:var(--r-s);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .trip-section-sub2{font-size:11px;font-weight:400;color:var(--text-3)}
+/* v185 出行按年折叠汇总 + 标签 */
+.trip-year-group{margin:12px 0}
+.trip-year-head{display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-s);padding:12px 14px;cursor:pointer;box-shadow:var(--shadow-sm);flex-wrap:wrap}
+.trip-year-head:hover{border-color:var(--primary)}
+.trip-year-chevron{color:var(--text-3);font-size:13px;width:14px;flex-shrink:0}
+.trip-year-title{font-size:16px;font-weight:700;color:var(--primary);flex-shrink:0}
+.trip-year-counts{display:flex;gap:6px;flex-wrap:wrap}
+.ty-chip{padding:2px 10px;border-radius:10px;font-size:12px;white-space:nowrap}
+.ty-chip.domestic{background:#e0f2fe;color:#0369a1}
+.ty-chip.abroad{background:#ede9fe;color:#6d28d9}
+.ty-chip.weekend{background:#dcfce7;color:#15803d}
+.ty-chip.untag{background:var(--primary-light);color:var(--text-3)}
+.trip-year-total{font-size:12px;color:var(--text-3);margin-left:auto;flex-shrink:0}
+.trip-year-body{margin-top:10px;display:flex;flex-direction:column;gap:12px}
+.tp-tag{display:inline-block;font-size:11px;padding:1px 9px;border-radius:9px;margin-bottom:6px}
+.tp-tag.domestic{background:#e0f2fe;color:#0369a1}
+.tp-tag.abroad{background:#ede9fe;color:#6d28d9}
+.tp-tag.weekend{background:#dcfce7;color:#15803d}
+.trip-plan-card .tp-edit{position:absolute;top:10px;right:38px;color:var(--primary);font-size:15px;cursor:pointer;width:24px;height:24px;display:flex;align-items:center;justify-content:center;border-radius:6px;opacity:.75}
+.trip-plan-card .tp-edit:hover{opacity:1;background:var(--primary-light)}
+.trip-tag-pick{padding:7px 16px;border:2px solid var(--border);border-radius:18px;font-size:13px;cursor:pointer;background:var(--surface);user-select:none}
+.trip-tag-pick.active{border-color:var(--primary);background:var(--primary-light);color:var(--primary);font-weight:600}
 .trip-collapsible{cursor:pointer;user-select:none}
 .trip-chevron{margin-left:auto;font-size:14px;color:var(--primary);transition:transform .2s}
 .trip-cat-meta{display:flex;align-items:center;gap:8px}
@@ -782,7 +804,7 @@ img{max-width:100%;display:block}
 </div>
 <div id="app">
   <div class="header">
-    <h1><span class="header-logo">📝</span>个人工作台<span id="hdrVer" class="ver-tag">v184</span></h1>
+    <h1><span class="header-logo">📝</span>个人工作台<span id="hdrVer" class="ver-tag">v185</span></h1>
     <div class="header-actions">
       <button class="btn btn-ghost" id="exportBtn">📥 导出备份</button>
       <button class="btn btn-ghost" id="importBtn">📤 导入备份</button>
@@ -1231,7 +1253,7 @@ img{max-width:100%;display:block}
   <button class="btn btn-sm" id="backupDismiss">知道了</button>
 </div>
 <div class="update-banner" id="updateBanner">
-  <span id="updateText">✅ 已是最新 v184</span>
+  <span id="updateText">✅ 已是最新 v185</span>
   <button class="btn btn-sm" id="updateReloadBtn">刷新</button>
 </div>
 <div id="verBadge" style="position:fixed;right:8px;bottom:30px;font-size:11px;color:#fff;background:rgba(0,0,0,.5);padding:2px 7px;border-radius:10px;z-index:60;pointer-events:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace">v?</div>
@@ -3579,7 +3601,7 @@ document.getElementById('lightbox').addEventListener('click',()=>document.getEle
 
 // ===== PWA: Service Worker + Install Prompt + 更新提示 + 备份引导 =====
 const APP_VER='13';
-const PAGE_VER='v184'; // 部署版本号（与 sw.js 的 CACHE 保持一致），加载即显示到徽章/云面板，不依赖 SW 广播
+const PAGE_VER='v185'; // 部署版本号（与 sw.js 的 CACHE 保持一致），加载即显示到徽章/云面板，不依赖 SW 广播
 // 接收 Service Worker 广播的版本号，显示在「刷新提示」与右下角常驻徽章，让你随时知道实际运行的是哪个版本
 let SW_VER=null;
 try{document.getElementById('verBadge').textContent=PAGE_VER;}catch(e){} // 加载即用部署版本填徽章，不依赖 SW 广播（避免首次未收到消息时停留在 v?，也避开 iOS 底部指示条遮挡）
@@ -4230,18 +4252,38 @@ function curTrip(){return S.trips.find(x=>x.id===S.tripCurrentId)}
 function renderTripList(){
   const list=document.getElementById('tripList');if(!list)return;
   if(!S.trips||S.trips.length===0){list.innerHTML='<div class="empty"><div class="empty-icon">🧳</div><p>还没有出行计划<br>点击"新建出行"开始</p></div>';return}
-  list.innerHTML=S.trips.map(t=>{
-    const total=(t.accounts||[]).reduce((s,a)=>s+(Number(a.amount)||0),0);
-    const nodes=(t.nodes||[]).length;
-    return `<div class="trip-plan-card" style="--bc:${BOARD_COLORS[S.trips.indexOf(t)%BOARD_COLORS.length]}" onclick="openTrip('${t.id}')">
+  // v185 按年份折叠：年份 = 行程最早轨迹节点日期所在年，无节点则用创建时间年
+  const byYear={};S.trips.forEach(t=>{const y=tripYearOf(t);(byYear[y]=byYear[y]||[]).push(t)});
+  const years=Object.keys(byYear).sort((a,b)=>b.localeCompare(a));
+  list.innerHTML=years.map(y=>{
+    const ts=byYear[y].slice().sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''));
+    const c={domestic:0,abroad:0,weekend:0,untag:0};ts.forEach(t=>{c[TRIP_TAGS.some(x=>x.key===t.tag)?t.tag:'untag']++});
+    const open=_tripOpenYears.has(y);
+    const counts=TRIP_TAGS.map(t=>`<span class="ty-chip ${t.key}">${t.name} ${c[t.key]}</span>`).join('')+(c.untag?`<span class="ty-chip untag">未分类 ${c.untag}</span>`:'');
+    const cards=ts.map(t=>{
+      const total=(t.accounts||[]).reduce((s,a)=>s+(Number(a.amount)||0),0);
+      const nodes=(t.nodes||[]).length;
+      const tag=TRIP_TAGS.find(x=>x.key===t.tag);
+      return `<div class="trip-plan-card" style="--bc:${BOARD_COLORS[S.trips.indexOf(t)%BOARD_COLORS.length]}" onclick="openTrip('${t.id}')">
       <span class="tp-del" title="删除" onclick="event.stopPropagation();deleteTripConfirm('${t.id}')">×</span>
+      <span class="tp-edit" title="编辑名称/标签" onclick="event.stopPropagation();editTripModal('${t.id}')">✎</span>
+      ${tag?`<span class="tp-tag ${tag.key}">${tag.name}</span>`:''}
       <div class="tp-name">${escapeHtml(t.name)}</div>
       <div class="tp-meta"><span>💰 记账 ¥${total.toFixed(2)}</span><span>📍 出行记录 ${nodes} 个</span></div>
       <div class="tp-go">› 进入</div>
     </div>`;
+    }).join('');
+    return `<div class="trip-year-group"><div class="trip-year-head" onclick="toggleTripYear('${y}')"><span class="trip-year-chevron">${open?'▾':'▸'}</span><span class="trip-year-title">📅 ${y}</span><span class="trip-year-counts">${counts}</span><span class="trip-year-total">共 ${ts.length} 个行程</span></div>${open?`<div class="trip-year-body">${cards}</div>`:''}</div>`;
   }).join('');
 }
-function newTrip(){openEditModal('新建出行',`<label>出行名称</label><input type="text" id="tripNameInput" placeholder="如：日本七日游" maxlength="30">`);document.getElementById('saveEdit').onclick=async()=>{const name=document.getElementById('tripNameInput').value.trim();if(!name){showToast('请输入出行名称','error');return}S.trips.unshift({id:genId(),name,createdAt:nowISO(),list:[],accounts:[],nodes:[]});await saveTrips();closeEditModal();renderTripList();showToast('已创建','success')};}
+const TRIP_TAGS=[{key:'domestic',name:'国内旅行'},{key:'abroad',name:'国外旅行'},{key:'weekend',name:'周末活动'}];
+let _tripOpenYears=new Set(),_tripTagPick='';
+function tripYearOf(t){let best='';(t.nodes||[]).forEach(n=>{if(n.date&&n.date.length>=4&&(!best||n.date<best))best=n.date});if(best)return best.slice(0,4);const cr=t.createdAt||'';return cr.length>=4?cr.slice(0,4):String(new Date().getFullYear())}
+function toggleTripYear(y){if(_tripOpenYears.has(y))_tripOpenYears.delete(y);else _tripOpenYears.add(y);renderTripList()}
+function pickTripTag(k){_tripTagPick=(_tripTagPick===k)?'':k;document.querySelectorAll('#tripTagChips .trip-tag-pick').forEach(c=>c.classList.toggle('active',c.dataset.k===_tripTagPick))}
+function tripTagChipsHTML(){return TRIP_TAGS.map(t=>`<span class="trip-tag-pick${t.key===_tripTagPick?' active':''}" data-k="${t.key}" onclick="pickTripTag('${t.key}')">${t.name}</span>`).join('')}
+function newTrip(){_tripTagPick='';openEditModal('新建出行',`<label>出行名称</label><input type="text" id="tripNameInput" placeholder="如：日本七日游" maxlength="30"><label>标签</label><div class="tag-chips" id="tripTagChips">${tripTagChipsHTML()}</div><p style="font-size:11px;color:var(--text-3);margin:4px 0 0">标签用于首页按年汇总统计；不选则归入「未分类」，之后可点卡片右上角 ✎ 修改</p>`);document.getElementById('saveEdit').onclick=async()=>{const name=document.getElementById('tripNameInput').value.trim();if(!name){showToast('请输入出行名称','error');return}const nt={id:genId(),name,tag:_tripTagPick||'',createdAt:nowISO(),list:[],accounts:[],nodes:[]};S.trips.unshift(nt);await saveTrips();closeEditModal();_tripOpenYears.add(tripYearOf(nt));renderTripList();showToast('已创建','success')};}
+function editTripModal(id){const t=S.trips.find(x=>x.id===id);if(!t)return;_tripTagPick=t.tag||'';openEditModal('编辑出行',`<label>出行名称</label><input type="text" id="tripNameInput" value="${escapeHtml(t.name).replace(/"/g,'&quot;')}" maxlength="30"><label>标签</label><div class="tag-chips" id="tripTagChips">${tripTagChipsHTML()}</div>`);document.getElementById('saveEdit').onclick=async()=>{const name=document.getElementById('tripNameInput').value.trim();if(!name){showToast('请输入出行名称','error');return}const oldYear=tripYearOf(t);t.name=name;t.tag=_tripTagPick||'';await saveTrips();closeEditModal();const newYear=tripYearOf(t);_tripOpenYears.add(newYear);if(oldYear!==newYear)_tripOpenYears.delete(oldYear);renderTripList();if(S.tripCurrentId===t.id)document.getElementById('tripDetailTitle').textContent=t.name;showToast('已更新','success')};}
 function openTrip(id){const t=S.trips.find(x=>x.id===id);if(!t)return;S.tripCurrentId=id;document.getElementById('tripListView').style.display='none';document.getElementById('tripDetailView').style.display='block';document.getElementById('tripDetailTitle').textContent=t.name;S.tripSub='account';setTripSub('account')}
 function backTripList(){S.tripCurrentId=null;document.getElementById('tripDetailView').style.display='none';document.getElementById('footprintView').style.display='none';document.getElementById('tripListView').style.display='block';renderTripList();renderTripChecklist()}
 async function deleteTripConfirm(id){const t=S.trips.find(x=>x.id===id);if(!t)return;if(!confirm(`确定删除出行「${t.name}」吗？其记账、记录将一并删除。`))return;S.trips=S.trips.filter(x=>x.id!==id);if(S.footprints){Object.keys(S.footprints.provinces).forEach(k=>{const p=S.footprints.provinces[k];if(p&&p.tripId&&!S.trips.find(x=>x.id===p.tripId))p.tripId=null});(S.footprints.cities||[]).forEach(c=>{if(c.tripId&&!S.trips.find(x=>x.id===c.tripId))c.tripId=null});await saveFootprints()}
