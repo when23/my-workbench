@@ -307,6 +307,10 @@ img{max-width:100%;display:block}
 .record-images{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .record-images img{width:80px;height:80px;object-fit:cover;border-radius:var(--r-xs);cursor:pointer;transition:transform .15s;border:1px solid var(--border-l)}
 .record-images img:hover{transform:scale(1.05)}
+/* v187 未同步图片占位提示 */
+.img-stripped{width:80px;height:80px;border:1px dashed var(--border-l);border-radius:var(--r-xs);background:var(--bg-2,#f7f7f9);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:20px;color:var(--text-3);line-height:1}
+.img-stripped small{font-size:10px}
+.image-preview-item .img-stripped{width:100%;height:90px}
 .record-actions{display:flex;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--border-l)}
 .empty{text-align:center;padding:40px 20px;color:var(--text-3)}
 .empty-icon{font-size:36px;margin-bottom:8px;opacity:.5}
@@ -812,7 +816,7 @@ img{max-width:100%;display:block}
 </div>
 <div id="app">
   <div class="header">
-    <h1><span class="header-logo">📝</span>个人工作台<span id="hdrVer" class="ver-tag">v186</span></h1>
+    <h1><span class="header-logo">📝</span>个人工作台<span id="hdrVer" class="ver-tag">v187</span></h1>
     <div class="header-actions">
       <button class="btn btn-ghost" id="exportBtn">📥 导出备份</button>
       <button class="btn btn-ghost" id="importBtn">📤 导入备份</button>
@@ -1273,7 +1277,7 @@ img{max-width:100%;display:block}
   <button class="btn btn-sm" id="backupDismiss">知道了</button>
 </div>
 <div class="update-banner" id="updateBanner">
-  <span id="updateText">✅ 已是最新 v186</span>
+  <span id="updateText">✅ 已是最新 v187</span>
   <button class="btn btn-sm" id="updateReloadBtn">刷新</button>
 </div>
 <div id="verBadge" style="position:fixed;right:8px;bottom:30px;font-size:11px;color:#fff;background:rgba(0,0,0,.5);padding:2px 7px;border-radius:10px;z-index:60;pointer-events:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace">v?</div>
@@ -1300,8 +1304,9 @@ img{max-width:100%;display:block}
         <button class="btn btn-ghost" onclick="disconnectCloud()">断开</button>
       </div>
       <p style="font-size:12px;color:var(--text-3);margin:10px 0 6px;line-height:1.6">若两台设备数据对不齐（如某台阶段计划为空、或 growth/分类/健康标签始终拉不到），点「<strong>强制完整同步</strong>」：它会清空过期的"增量跳过"缓存，重新拉取并<strong>并集合并全部数据（不删除任何数据）</strong>，解除同步锁定。两端各点一次即可对齐。</p>
-      <p style="font-size:12px;color:var(--text-3);margin:12px 0 6px;line-height:1.6">图片是同步变慢的主因。若本地存了大量旧图，可先点下面按钮把已存图片瘦身（不影响查看），再开启同步会快很多：</p>
+      <p style="font-size:12px;color:var(--warn,#c0392b);margin:12px 0 6px;line-height:1.6">⚠️ 若某台设备上传的图片在另一台只显示「图片未同步」，是因为开了「同步不含图片」——真图留在了原设备。请先在<strong>有图的原设备</strong>取消勾选上方「同步不含图片」，再点下面按钮把本地图片传到云端，另一台同步即可看到。</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-primary" onclick="syncLocalImagesToCloud()">📷 上传本机图片到云端</button>
         <button class="btn btn-ghost" onclick="recompressLocalImages()">压缩瘦身本地图片</button>
       </div>
       <p style="font-size:12px;color:var(--warn,#c0392b);margin:12px 0 6px;line-height:1.6">⚠️ 若发现某台设备数据缺了一块（云端曾有残缺/过期副本），请在这台<strong>数据最完整</strong>的设备上点下面按钮：把本地全部数据强制覆盖到云端（以本地为准），再用其他设备同步拉取。</p>
@@ -1481,9 +1486,9 @@ function stripImages(v){
   if(v&&typeof v==='object'){ const o={}; for(const k in v)o[k]=stripImages(v[k]); return o; }
   return v;
 }
-async function cloudSet(key,val){
+async function cloudSet(key,val,raw){
   if(val===undefined||val===null){await cloudDel(key);return}
-  if(CLOUD.noImages)val=stripImages(val); // 同步不含图片：只在写云端时剥离，本地数据保持原样（图片仍在本地）
+  if(CLOUD.noImages&&!raw)val=stripImages(val); // 同步不含图片：只在写云端时剥离，本地数据保持原样（图片仍在本地）；raw=true 时原样上传真图（v187 图片同步功能用）
   await cloudDel(key); // 先删旧分片，避免"半覆盖"导致 manifest 与新分片不一致而永久损坏（中断时至多丢整个键，下轮重传即可恢复）
   // 清空该键的 sha 缓存：确保下面 PUT 以"新建"提交，避免带陈旧 sha 触发 409 冲突（批量删除/清空时 GitHub 二级限流下极易撞 409 并耗尽重试）
   delete CLOUD.ghFileSha[key+'.json'];
@@ -1658,12 +1663,20 @@ async function _migrateTombstonesV110(){
 // 不同 id 的条目都保留（并集，不丢数据）；无 id 的纯内容项按内容签名去重。
 // 删除不在此处处理，统一交给墓碑机制（applyTombstones）过滤。
 function _hasId(o){return o&&typeof o==='object'&&!Array.isArray(o)&&o.id!==undefined&&o.id!==null}
+// v187 图片真图优先：占位串 data:__stripped__ 与真图 data:image... 的 stableSig 都是 <IMG>，
+// 合并时若一端真图一端占位串，必须取真图，否则占位串会挤掉真图（手机先存占位串→PC 传真图→手机同步仍留占位串=破图）。
+function isStrippedImg(s){return typeof s==='string'&&s.indexOf('data:__stripped__')===0}
+function preferRealImg(a,b){
+  if(isStrippedImg(a)&&!isStrippedImg(b))return b;
+  if(isStrippedImg(b)&&!isStrippedImg(a))return a;
+  return a; // 都真或都占位：保留先到的（local 优先）
+}
 function mergeArrays(local, cloud, key){
   const byId={}, noId={}, order=[];
   function ingest(side, arr){
     for(const it of arr){
       if(_hasId(it)){const id=String(it.id); if(!byId[id]){byId[id]={};order.push(id);} byId[id][side]=it;}
-      else {const sig=stableSig(it); if(!noId[sig])noId[sig]=it;}
+      else {const sig=stableSig(it); if(!noId[sig])noId[sig]=it; else noId[sig]=preferRealImg(noId[sig],it);}
     }
   }
   ingest('local', local); ingest('cloud', cloud);
@@ -1885,6 +1898,40 @@ async function forceFullSync(){
 }
 // 以本地为准强制覆盖云端：用于恢复——当云端存在残缺/过期副本时，从数据最完整的设备把全部本地键推上去
 async function forceUploadCloud(){if(!CLOUD.enabled){showToast('请先保存并连接','error');return}if(cloudSyncRunning){showToast('同步进行中，请稍候','error');return}if(!confirm('确定把本机全部数据强制覆盖到云端吗？此操作会覆盖云端现有数据（包括其他设备尚未同步的改动）。请确认本机数据是最完整的。'))return;const myId=++syncRunId;cloudSyncRunning=true;CLOUD.syncing=true;CLOUD.abortSync=false;updateCloudStatus();const wd=setTimeout(()=>{CLOUD.syncing=false;updateCloudStatus();console.warn('强制上传超时保护');CLOUD.abortSync=true;},300000);try{const keys=await DB._localKeys();let n=0,err=null;for(const k of keys){if(CLOUD.abortSync)break;try{await cloudSet(k,await DB._localGet(k));n++}catch(e){if(!err)err=e}}CLOUD.synced=true;if(CLOUD.abortSync)showToast('强制上传超时（已完成 '+n+' 项，请稍后重试剩余）','error');else if(err)showToast('部分上传失败（'+n+' 项成功）：'+(cloudErrMsg(err).slice(0,120)),'error');else showToast('已强制上传 '+n+' 个数据项到云端','success')}catch(e){console.warn('强制上传失败',e);showToast('强制上传失败：'+(e&&e.message||e),'error')}finally{clearTimeout(wd);cloudSyncRunning=false;CLOUD.syncing=false;updateCloudStatus()}}
+// v187 上传本机图片到云端：扫描本地所有数据键，找出含真图(data:image)的键，用 raw=true 原样覆盖上传，
+// 绕过「同步不含图片」的剥离。上传后清增量缓存，另一端同步即可拉到真图并正常显示。
+async function syncLocalImagesToCloud(){
+  if(!CLOUD.enabled){showToast('请先保存并连接','error');return}
+  if(cloudSyncRunning){showToast('同步进行中，请稍候','error');return}
+  if(CLOUD.noImages&&!confirm('检测到「同步不含图片」仍开启——真图不会上传。\n本操作会原样上传本机图片（不改动该开关），但下次其它同步仍可能把云端图片剥离。\n建议先取消勾选「同步不含图片」再上传。仍要继续吗？'))return;
+  const keys=await DB._localKeys();
+  const imgKeys=[];
+  for(const k of keys){
+    if(k==='__tombstones'||k==='__syncsnap')continue;
+    let v;try{v=await DB._localGet(k)}catch(_){continue}
+    if(v&&typeof v==='string'&&v.indexOf('data:image')>=0){imgKeys.push([k,v]);continue}
+    if(v&&JSON.stringify(v).indexOf('data:image')>=0)imgKeys.push([k,v]);
+  }
+  if(!imgKeys.length){showToast('本机没有需要上传的图片','info');return}
+  if(!confirm('检测到本机有 '+imgKeys.length+' 项数据含真实图片。\n将把这些图片原样上传到云端（体积较大可能较慢），上传后另一台设备点「立即同步」即可看到图片。确定继续吗？'))return;
+  cloudSyncRunning=true;CLOUD.syncing=true;CLOUD.abortSync=false;updateCloudStatus();
+  const wd=setTimeout(()=>{CLOUD.syncing=false;updateCloudStatus();CLOUD.abortSync=true;},300000);
+  let n=0,err=null;
+  try{
+    for(const [k,v] of imgKeys){
+      if(CLOUD.abortSync)break;
+      try{await cloudSet(k,v,true);n++;await new Promise(r=>setTimeout(r,150))}
+      catch(e){if(!err)err=e}
+    }
+    // 清增量缓存，确保对端本轮同步会重新拉取这些键
+    try{localStorage.removeItem('ghLastSha');CLOUD.lastSha={}}catch(_){}
+    CLOUD.synced=true;
+    if(CLOUD.abortSync)showToast('上传超时（已完成 '+n+' 项，请重试）','error');
+    else if(err)showToast('部分失败（'+n+' 项成功）：'+(cloudErrMsg(err).slice(0,100)),'error');
+    else showToast('已上传 '+n+' 项图片到云端，请在另一台设备点「立即同步」','success');
+  }catch(e){showToast('上传图片失败：'+(e&&e.message||e),'error')}
+  finally{clearTimeout(wd);cloudSyncRunning=false;CLOUD.syncing=false;updateCloudStatus()}
+}
 // 清空本机并以云端为准重新同步：本机数据乱了/缺一块时，把本机清空后直接从云端逐键原样拉取（不做墓碑过滤），
 // 保证云端有什么本机就有什么；并防御性剔除云端可能残留的 phasePlans:: 误删墓碑（v108 遗留），让健康计划不被过滤，且顺手把云端该墓碑也清掉，后续同步不再反复过滤。
 async function resetFromCloud(){
@@ -2289,7 +2336,7 @@ function renderInsp(){
     return (b.timestamp||'').localeCompare(a.timestamp||'');
   });
   if(sorted.length===0){list.innerHTML='<div class="empty"><div class="empty-icon">💡</div><p>还没有灵感记录<br>开始记录你的第一个灵感吧</p></div>';return}
-  list.innerHTML=sorted.map(r=>`<div class="record-card" ${r.pinned?'style="border-left:3px solid var(--primary)"':''}><div class="record-meta">${r.pinned?'<span class="record-status pinned" style="background:var(--primary-light);color:var(--primary)">📌 置顶</span>':''}<span class="record-time">${fmtDate(r.timestamp)}</span></div>${r.text?`<div class="record-text">${escapeHtml(r.text)}</div>`:''}${r.images&&r.images.length?`<div class="record-images">${r.images.map(src=>`<img src="${src}" onclick="openLightbox('${src.replace(/'/g,"\\'")}')" alt="">`).join('')}</div>`:''}<div class="record-actions"><button class="btn btn-ghost btn-sm ${r.pinned?'pinned-on':''}" onclick="toggleInspPin('${r.id}')">${r.pinned?'📌 取消置顶':'📌 置顶'}</button><button class="btn btn-ghost btn-sm" onclick="editInsp('${r.id}')">编辑</button><button class="btn btn-danger btn-sm" onclick="delInsp('${r.id}')">删除</button></div></div>`).join('');
+  list.innerHTML=sorted.map(r=>`<div class="record-card" ${r.pinned?'style="border-left:3px solid var(--primary)"':''}><div class="record-meta">${r.pinned?'<span class="record-status pinned" style="background:var(--primary-light);color:var(--primary)">📌 置顶</span>':''}<span class="record-time">${fmtDate(r.timestamp)}</span></div>${r.text?`<div class="record-text">${escapeHtml(r.text)}</div>`:''}${r.images&&r.images.length?`<div class="record-images">${r.images.map(src=>imgHTML(src)).join('')}</div>`:''}<div class="record-actions"><button class="btn btn-ghost btn-sm ${r.pinned?'pinned-on':''}" onclick="toggleInspPin('${r.id}')">${r.pinned?'📌 取消置顶':'📌 置顶'}</button><button class="btn btn-ghost btn-sm" onclick="editInsp('${r.id}')">编辑</button><button class="btn btn-danger btn-sm" onclick="delInsp('${r.id}')">删除</button></div></div>`).join('');
 }
 async function toggleInspPin(id){const r=S.insp.find(x=>x.id===id);if(!r)return;r.pinned=!r.pinned;await DB.set('inspirations',S.insp);showToast(r.pinned?'已置顶':'已取消置顶','success');renderInsp()}
 document.getElementById('inspFileInput').addEventListener('change',e=>handleFiles(e.target,'insp'));
@@ -2298,7 +2345,7 @@ function resetViewportZoom(){const vp=document.querySelector('meta[name="viewpor
 document.getElementById('submitInsp').addEventListener('click',async()=>{const text=document.getElementById('inspText').value.trim();const images=[...S.pendingImgs.insp];if(!text&&images.length===0){showToast('请输入内容或添加图片','error');return}const rec={id:genId(),timestamp:nowISO(),text,images};S.insp.unshift(rec);await DB.set('inspirations',S.insp);document.getElementById('inspText').value='';document.getElementById('inspText').blur();resetViewportZoom();S.pendingImgs.insp=[];renderPendingImgs('insp');showToast('记录成功','success');renderInsp()});
 async function delInsp(id){if(!confirm('确定删除这条灵感记录吗？'))return;S.insp=S.insp.filter(r=>r.id!==id);await DB.set('inspirations',S.insp);showToast('已删除','success');renderInsp()}
 function editInsp(id){const r=S.insp.find(x=>x.id===id);if(!r)return;S.edit={type:'insp',id,images:[...(r.images||[])]};openEditModal('编辑灵感',`<label>内容</label><textarea id="edit-text" rows="5">${escapeHtml(r.text||'')}</textarea><label>图片</label><div class="image-preview" id="edit-img-preview"></div><label class="upload-btn" style="display:inline-flex;margin-top:8px">📷 添加图片<input type="file" accept="image/*" multiple id="edit-file-input"></label>`);renderEditImgs();document.getElementById('edit-file-input').addEventListener('change',async e=>{const files=Array.from(e.target.files);for(const f of files){if(f.type.startsWith('image/'))S.edit.images.push(await compressImage(f))}renderEditImgs();e.target.value=''})}
-function renderEditImgs(){const c=document.getElementById('edit-img-preview');if(!c)return;c.innerHTML=S.edit.images.map((src,i)=>`<div class="image-preview-item"><img src="${src}" alt=""><div class="remove-img" onclick="removeEditImg(${i})">×</div></div>`).join('')}
+function renderEditImgs(){const c=document.getElementById('edit-img-preview');if(!c)return;c.innerHTML=S.edit.images.map((src,i)=>`<div class="image-preview-item">${isStrippedImg(src)?'<div class="img-stripped" title="此图片未同步到云端">🖼️<small>未同步</small></div>':`<img src="${src}" alt="">`}<div class="remove-img" onclick="removeEditImg(${i})">×</div></div>`).join('')}
 function removeEditImg(idx){S.edit.images.splice(idx,1);renderEditImgs()}
 
 // ===== Organizing (3-Layer) =====
@@ -2582,7 +2629,7 @@ function renderOrgItems(){
     let stockChip='';if(r.stock==='low')stockChip=`<div class="record-chip rc-warn">🛒 即将用完</div>`;else if(r.stock==='out')stockChip=`<div class="record-chip rc-expired">🛒 已用完</div>`;
     const tagChips=(r.tags&&r.tags.length)?`<div class="rec-tags">${r.tags.map(t=>`<span class="rec-tag">🏷️ ${escapeHtml(t)}</span>`).join('')}</div>`:'';
     const checkRow=orgBatchOn?`<div class="rec-check"><input type="checkbox" class="cb" ${orgBatchSel.has(r.id)?'checked':''} onclick="toggleOrgBatchSel('${r.id}')"><span style="font-size:12px;color:var(--text-3)">选中此件</span></div>`:'';
-    return `<div class="record-card">${checkRow}<div class="record-meta"><span class="record-status ${stCls}" onclick="toggleOrgStatus('${r.id}')">${stText}</span><span class="record-time">${fmtDate(r.timestamp)}</span></div>${r.title?`<div class="record-title">${escapeHtml(r.title)}</div>`:''}${r.text?`<div class="record-text">${escapeHtml(r.text)}</div>`:''}${r.location?`<div class="record-location">📍 ${escapeHtml(r.location)}</div>`:''}${r.price!==''&&r.price!==null&&r.price!==undefined?`<div class="record-price">💰 ¥${Number(r.price).toFixed(2)}</div>`:''}${r.images&&r.images.length?`<div class="record-images">${r.images.map(src=>`<img src="${src}" onclick="openLightbox('${src.replace(/'/g,"\\'")}')" alt="">`).join('')}</div>`:''}${expiryChip}${stockChip}${tagChips}<div class="record-actions"><button class="btn btn-ghost btn-sm" onclick="editOrg('${r.id}')">编辑</button><button class="btn btn-danger btn-sm" onclick="delOrg('${r.id}')">删除</button></div></div>`;
+    return `<div class="record-card">${checkRow}<div class="record-meta"><span class="record-status ${stCls}" onclick="toggleOrgStatus('${r.id}')">${stText}</span><span class="record-time">${fmtDate(r.timestamp)}</span></div>${r.title?`<div class="record-title">${escapeHtml(r.title)}</div>`:''}${r.text?`<div class="record-text">${escapeHtml(r.text)}</div>`:''}${r.location?`<div class="record-location">📍 ${escapeHtml(r.location)}</div>`:''}${r.price!==''&&r.price!==null&&r.price!==undefined?`<div class="record-price">💰 ¥${Number(r.price).toFixed(2)}</div>`:''}${r.images&&r.images.length?`<div class="record-images">${r.images.map(src=>imgHTML(src)).join('')}</div>`:''}${expiryChip}${stockChip}${tagChips}<div class="record-actions"><button class="btn btn-ghost btn-sm" onclick="editOrg('${r.id}')">编辑</button><button class="btn btn-danger btn-sm" onclick="delOrg('${r.id}')">删除</button></div></div>`;
   }).join('');
 }
 async function toggleOrgStatus(id){const r=S.org.find(x=>x.id===id);if(!r)return;const cur=r.status||'none';r.status=cur==='none'?'pending':cur==='pending'?'done':'none';await DB.set('organizing',S.org);renderOrgItems();renderOrgOverview()}
@@ -2795,7 +2842,13 @@ function drawWeightLine(el,recs){
   const ticks=[0,Math.floor((n-1)/2),n-1].filter((v,i,a)=>a.indexOf(v)===i);
   const xlab=ticks.map(i=>`<text x="${x(i).toFixed(1)}" y="${H-8}" text-anchor="middle" font-size="9" style="fill:var(--text-2)">${recs[i].date.slice(5)}</text>`).join('');
   const dots=recs.map((r,i)=>`<circle cx="${x(i).toFixed(1)}" cy="${y(r.weight).toFixed(1)}" r="3" style="fill:var(--primary)"/>`).join('');
-  el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMid meet" style="display:block">${grid}<path d="${area}" style="fill:var(--primary-light)" opacity="0.5"/><path d="${line}" fill="none" style="stroke:var(--primary)" stroke-width="2"/>${dots}${xlab}</svg>`;
+  // v187 均线：所有可见记录的平均值，橙色虚线，与体重曲线区分
+  const avg=ws.reduce((a,b)=>a+b,0)/n;
+  const avgY=y(avg);
+  const avgLine=`<line x1="${padL}" y1="${avgY.toFixed(1)}" x2="${W-padR}" y2="${avgY.toFixed(1)}" stroke="#e8823a" stroke-width="1.5" stroke-dasharray="5 3"/>`;
+  const avgLabel=`<text x="${W-padR-2}" y="${(avgY-4).toFixed(1)}" text-anchor="end" font-size="9" fill="#e8823a">均 ${avg.toFixed(1)}</text>`;
+  const legend=`<g font-size="9"><line x1="${padL}" y1="9" x2="${padL+13}" y2="9" stroke="var(--primary)" stroke-width="2"/><text x="${padL+17}" y="12" style="fill:var(--text-2)">体重</text><line x1="${padL+46}" y1="9" x2="${padL+59}" y2="9" stroke="#e8823a" stroke-width="1.5" stroke-dasharray="5 3"/><text x="${padL+63}" y="12" fill="#e8823a">均线 ${avg.toFixed(1)}kg</text></g>`;
+  el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMid meet" style="display:block">${grid}<path d="${area}" style="fill:var(--primary-light)" opacity="0.5"/>${avgLine}${avgLabel}<path d="${line}" fill="none" style="stroke:var(--primary)" stroke-width="2"/>${dots}${xlab}${legend}</svg>`;
 }
 function delWeight(date){S.healthWeight=S.healthWeight.filter(x=>x.date!==date);DB.set('healthWeight',S.healthWeight);renderWeightChart();showToast('已删除','success')}
 function switchRemType(t){S.healthRemType=t;renderRemTags();renderReminders()}
@@ -3330,7 +3383,7 @@ function renderOutfitBuilder(){
     }else{
       list.innerHTML='<div class="outfit-search-head">🔍 搜索结果 · '+matched.length+' 件（点选加入穿搭）</div>'+matched.map(r=>{
         const sel=S.outfitCart.includes(r.id);
-        const thumb=r.images&&r.images.length?`<img class="sel-thumb" src="${r.images[0]}" alt="">`:`<div class="sel-thumb" style="display:flex;align-items:center;justify-content:center;font-size:22px">👕</div>`;
+        const thumb=r.images&&r.images.length&&!isStrippedImg(r.images[0])?`<img class="sel-thumb" src="${r.images[0]}" alt="">`:`<div class="sel-thumb" style="display:flex;align-items:center;justify-content:center;font-size:22px">${r.images&&r.images.length?'🖼️':'👕'}</div>`;
         const sub=[r.text||'',(r.location?('📍 '+r.location):'')].filter(Boolean).join(' · ');
         return `<div class="outfit-sel ${sel?'selected':''}" onclick="toggleOutfitItem('${r.id}')"><div class="sel-check">${sel?'✓':''}</div>${thumb}<div class="sel-info"><div class="sel-title">${escapeHtml(r.title||'(未命名)')}</div><div class="sel-sub">${escapeHtml(sub)}</div></div></div>`;
       }).join('');
@@ -3355,7 +3408,7 @@ function renderOutfitBuilder(){
     const selCount=items.filter(r=>S.outfitCart.includes(r.id)).length;
     const cards=collapsed?'':items.map(r=>{
       const sel=S.outfitCart.includes(r.id);
-      const thumb=r.images&&r.images.length?`<img class="sel-thumb" src="${r.images[0]}" alt="">`:`<div class="sel-thumb" style="display:flex;align-items:center;justify-content:center;font-size:22px">👕</div>`;
+      const thumb=r.images&&r.images.length&&!isStrippedImg(r.images[0])?`<img class="sel-thumb" src="${r.images[0]}" alt="">`:`<div class="sel-thumb" style="display:flex;align-items:center;justify-content:center;font-size:22px">${r.images&&r.images.length?'🖼️':'👕'}</div>`;
       return `<div class="outfit-sel ${sel?'selected':''}" onclick="toggleOutfitItem('${r.id}')"><div class="sel-check">${sel?'✓':''}</div>${thumb}<div class="sel-info"><div class="sel-title">${escapeHtml(r.title||'(未命名)')}</div><div class="sel-sub">${escapeHtml((r.text||''))}</div></div></div>`;
     }).join('');
     return `<div class="outfit-group" data-loc="${escapeHtml(loc)}">
@@ -3665,12 +3718,17 @@ async function exportOrgExcel(){
   }catch(err){console.error(err);showToast('导出失败：'+(err.message||err),'error')}
 }
 // ===== Lightbox =====
-function openLightbox(src){document.getElementById('lightboxImg').src=src;document.getElementById('lightbox').classList.add('show')}
+// v187 图片渲染：占位串 data:__stripped__ 显示为友好提示，不再渲染成破图问号
+function imgHTML(src){
+  if(isStrippedImg(src))return '<div class="img-stripped" title="此图片未同步到云端，请在原设备重新同步">🖼️<small>图片未同步</small></div>';
+  return `<img src="${src}" onclick="openLightbox('${String(src).replace(/'/g,"\\'")}')" alt="">`;
+}
+function openLightbox(src){if(isStrippedImg(src)){showToast('此图片未同步到云端，请在原设备重新同步','info');return}document.getElementById('lightboxImg').src=src;document.getElementById('lightbox').classList.add('show')}
 document.getElementById('lightbox').addEventListener('click',()=>document.getElementById('lightbox').classList.remove('show'));
 
 // ===== PWA: Service Worker + Install Prompt + 更新提示 + 备份引导 =====
 const APP_VER='13';
-const PAGE_VER='v186'; // 部署版本号（与 sw.js 的 CACHE 保持一致），加载即显示到徽章/云面板，不依赖 SW 广播
+const PAGE_VER='v187'; // 部署版本号（与 sw.js 的 CACHE 保持一致），加载即显示到徽章/云面板，不依赖 SW 广播
 // 接收 Service Worker 广播的版本号，显示在「刷新提示」与右下角常驻徽章，让你随时知道实际运行的是哪个版本
 let SW_VER=null;
 try{document.getElementById('verBadge').textContent=PAGE_VER;}catch(e){} // 加载即用部署版本填徽章，不依赖 SW 广播（避免首次未收到消息时停留在 v?，也避开 iOS 底部指示条遮挡）
@@ -4380,7 +4438,7 @@ async function addTripAccount(){const t=curTrip();if(!t)return;const cats=TRIP_A
 async function delTripAccount(id){const t=curTrip();if(!t)return;t.accounts=t.accounts.filter(x=>x.id!==id);await saveTrips();renderTripSub();}
 function renderTripTrackHTML(t){
   const nodes=(t.nodes||[]);
-  const rows=nodes.map(n=>`<div class="trip-node-card"><div class="trip-node-head"><div><div class="trip-node-title">${escapeHtml(n.title)}</div><div class="trip-node-date">${n.date||''}</div></div><div class="trip-node-ops"><span class="trip-node-edit" onclick="editTripNode('${n.id}')">编辑</span><span class="trip-node-del" onclick="delTripNode('${n.id}')">×</span></div></div>${n.mood?`<div class="trip-node-mood">${n.mood}</div>`:''}${n.note?`<div class="trip-node-note">${escapeHtml(n.note)}</div>`:''}${n.images&&n.images.length?`<div class="trip-node-imgs">${n.images.map(src=>`<img src="${src}" onclick="openLightbox('${src}')" alt="">`).join('')}</div>`:''}</div>`).join('')||'<div class="trip-empty-hint">还没有轨迹节点，点下面"添加节点"</div>';
+  const rows=nodes.map(n=>`<div class="trip-node-card"><div class="trip-node-head"><div><div class="trip-node-title">${escapeHtml(n.title)}</div><div class="trip-node-date">${n.date||''}</div></div><div class="trip-node-ops"><span class="trip-node-edit" onclick="editTripNode('${n.id}')">编辑</span><span class="trip-node-del" onclick="delTripNode('${n.id}')">×</span></div></div>${n.mood?`<div class="trip-node-mood">${n.mood}</div>`:''}${n.note?`<div class="trip-node-note">${escapeHtml(n.note)}</div>`:''}${n.images&&n.images.length?`<div class="trip-node-imgs">${n.images.map(src=>imgHTML(src)).join('')}</div>`:''}</div>`).join('')||'<div class="trip-empty-hint">还没有轨迹节点，点下面"添加节点"</div>';
   return `<button class="btn btn-primary" style="width:100%;margin:8px 0" onclick="addTripNode()">＋ 添加节点</button>${rows}`;
 }
 function addTripNode(){const t=curTrip();if(!t)return;S.pendingImgs.trip=[];S._tripMood='';const moods=TRIP_MOODS.map(m=>`<span class="mood-chip" data-m="${m}" onclick="setTripMood('${m}')">${m}</span>`).join('');openEditModal('添加轨迹节点',`<label>节点名称</label><input type="text" id="tripNodeTitle" placeholder="如：抵达东京" maxlength="40"><label>日期</label><input type="date" id="tripNodeDate" value="${S.date}"><label>心情</label><div class="tag-chips" id="tripNodeMoods">${moods}</div><label>备注</label><textarea id="tripNodeNote" rows="3" placeholder="记录此刻的心情与事..."></textarea><label>图片</label><div class="image-preview" id="tripNodeImgs"></div><label class="upload-btn" style="display:inline-flex;margin-top:8px">📷 添加图片<input type="file" accept="image/*" multiple id="tripNodeFile"></label>`);
