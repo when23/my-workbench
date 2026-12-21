@@ -822,7 +822,7 @@ img{max-width:100%;display:block}
 </div>
 <div id="app">
   <div class="header">
-    <h1><span class="header-logo">📝</span>个人工作台<span id="hdrVer" class="ver-tag">v189</span></h1>
+    <h1><span class="header-logo">📝</span>个人工作台<span id="hdrVer" class="ver-tag">v190</span></h1>
     <div class="header-actions">
       <button class="btn btn-ghost" id="exportBtn">📥 导出备份</button>
       <button class="btn btn-ghost" id="importBtn">📤 导入备份</button>
@@ -1287,7 +1287,7 @@ img{max-width:100%;display:block}
   <button class="btn btn-sm" id="backupDismiss">知道了</button>
 </div>
 <div class="update-banner" id="updateBanner">
-  <span id="updateText">✅ 已是最新 v189</span>
+  <span id="updateText">✅ 已是最新 v190</span>
   <button class="btn btn-sm" id="updateReloadBtn">刷新</button>
 </div>
 <div id="verBadge" style="position:fixed;right:8px;bottom:30px;font-size:11px;color:#fff;background:rgba(0,0,0,.5);padding:2px 7px;border-radius:10px;z-index:60;pointer-events:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace">v?</div>
@@ -1759,6 +1759,13 @@ async function syncFromCloud(){
     if(Array.isArray(_ct))for(const x of _ct){const t=typeof x==='string'?x:(''+x); if(!tombSet.has(t)){tombSet.add(t); if(!T.includes(t)){T.push(t);tombChanged=true;}}}
     const allKeys=new Set([...localKeys, ...Object.keys(map)]);
     let pulled=false,pushed=false;
+    // v190 关键修复：云端写回一律走「按 key 串行的后台队列」，绝不阻塞本地落地。
+    // 背景：手机端增量缓存(lastSha/lastLocal)为空=全量 118 键；原逻辑每键都 await cloudSet
+    // （内部 DELETE+PUT+取 sha 多次往返），300+ 次串行请求在手机慢网下必然超过 watchdog 300s
+    // → 同步被中止 → 本地数据永远落不了地、上次同步时间卡在旧日期（如 12-08）。
+    // DB.set 本就在写入时经 _cloudEnqueue 上传云端，此处只需补同步合并结果；
+    // 本地 DB._localSet 仍保留在关键路径 await（毫秒级），保证数据先稳稳落地。
+    const _bgPush=(kk,vv)=>{pushed=true;_cloudEnqueue(()=>cloudSet(kk,vv),kk).catch(e=>{cloudLastErr=cloudErrMsg(e);CLOUD.lastWriteError=Date.now();console.warn('后台回写云端失败 '+kk,e)});};
     const keysArr=[...allKeys]; const _ti=keysArr.indexOf('__tombstones'); if(_ti>0){keysArr.splice(_ti,1);keysArr.unshift('__tombstones');}
     for(const k of keysArr){
       if(CLOUD.abortSync)break;
@@ -1769,27 +1776,28 @@ async function syncFromCloud(){
       // 墓碑键单独处理：直接取本地与云端并集，不做 applyTombstones（墓碑本身就是"已删 id 集合"，合并即可）
       if(k==='__tombstones'){
         if(loc===undefined&&clo!==undefined){await DB._localSet(k,clo);pulled=true}
-        else if(loc!==undefined&&clo===undefined){try{await cloudSet(k,loc)}catch(_){};pushed=true}
-        else if(loc!==undefined&&clo!==undefined){ if(JSON.stringify(loc)!==JSON.stringify(clo)){const m=mergeValues(loc,clo);try{await cloudSet(k,m)}catch(_){};await DB._localSet(k,m);pulled=true;pushed=true;} }
+        else if(loc!==undefined&&clo===undefined){_bgPush(k,loc)}
+        else if(loc!==undefined&&clo!==undefined){ if(JSON.stringify(loc)!==JSON.stringify(clo)){const m=mergeValues(loc,clo);await DB._localSet(k,m);pulled=true;_bgPush(k,m);} }
         continue;
       }
       if(skipped.has(k))continue; // 增量跳过：服务端+本地都未变，无需处理
       if(failed.has(k)){console.warn('同步跳过 '+k+'（云端读取失败，下轮再试，绝不以本地覆盖）');continue;}
       try{
         if(loc===undefined&&clo!==undefined){const fv=applyTombstones(clo,k,tombSet);await DB._localSet(k,fv);pulled=true} // 仅云端有 → 拉取（应用墓碑过滤）
-        else if(loc!==undefined&&clo===undefined){const fv=applyTombstones(loc,k,tombSet); if(JSON.stringify(fv)!==JSON.stringify(loc))await DB._localSet(k,fv); await cloudSet(k,fv);pushed=true} // 仅本地有 → 套墓碑后再上传（剔除本机已删项，避免把已删项推回云端复活）
+        else if(loc!==undefined&&clo===undefined){const fv=applyTombstones(loc,k,tombSet); if(JSON.stringify(fv)!==JSON.stringify(loc))await DB._localSet(k,fv); _bgPush(k,fv)} // 仅本地有 → 套墓碑后后台上传（剔除本机已删项）
         else if(loc!==undefined&&clo!==undefined){
           if(JSON.stringify(loc)===JSON.stringify(clo)){
             // 两端内容一致时也要套墓碑：防止"墓碑刚从其他设备到达、本机仍含已删项却因相等被跳过"导致的复活
             const fv=applyTombstones(loc,k,tombSet);
             if(JSON.stringify(fv)===JSON.stringify(loc))continue;
-            await DB._localSet(k,fv);try{await cloudSet(k,fv)}catch(_){} changed=true; continue;
+            await DB._localSet(k,fv);_bgPush(k,fv); changed=true; continue;
           }
           const merged=mergeValues(loc,clo); // 两端都有但内容不同 → 合并（并集/不丢数据）
           const fv=applyTombstones(merged,k,tombSet); // 应用墓碑：剔除已删除条目
-          // 先写本地再写云端：即使云端写入撞限流/瞬时失败，本地也先拿到数据，避免"合并成功却本地仍空"的静默丢失
+          // v190：本地落地（await DB._localSet）留在关键路径，云端回写交给后台串行队列——
+          // 即使云端写入慢/撞限流，本地也先稳稳拿到数据，这是手机端不再卡死的关键。
           await DB._localSet(k,fv);pulled=true;
-          try{await cloudSet(k,fv);pushed=true}catch(_){}
+          _bgPush(k,fv);
         }
       }catch(e){cloudLastErr=cloudErrMsg(e);CLOUD.lastWriteError=Date.now();CLOUD.lastSyncError=cloudErrMsg(e);console.warn('同步合并失败',k,e)}
     }
@@ -2017,8 +2025,18 @@ async function cloudSelfTest(){
     const ok=back&&back.__t===probe.__t;
     s+='② 写读往返测试：'+(writeErr?('失败（真实原因）：'+(writeErr.message.slice(0,180))):(ok?'通过 ✅（GitHub 写入与读取均正常）':'失败（读回内容：'+JSON.stringify(back).slice(0,80)+'）'))+'\n\n';
     if(keys.length===0)s+='③ 仓库当前为空或尚无 data 目录：首次连接后点「强制上传（以本地为准）」即可写入。\n';
-    else s+='③ 仓库有数据但本机看不到：请刷新到最新版本后重试点「立即同步」。\n';
-    s+='④ ② 报错解读：401/403=Token 无效或无仓库权限（需含 repo 权限）；404=仓库名错误或未建 data 目录（首次写入会自动创建）；rate limit=触发限流（稍后再试）。';
+    else s+='③ 仓库有数据：若本机落后，点「立即同步」拉取（v190 已把云端回写改为后台，拉取不再超时）。\n';
+    s+='④ ② 报错解读：401/403=Token 无效或无仓库权限（需含 repo 权限）；404=仓库名错误或未建 data 目录（首次写入会自动创建）；rate limit=触发限流（稍后再试）。\n\n';
+    // v190：本机数据新旧对比——直接读本地 daily 键的最新日期与云端对比，一眼看出手机落后多少天，不再靠猜
+    try{
+      const lk=await DB._localKeys();
+      const dl=lk.filter(k=>k.indexOf('daily:')===0).map(k=>k.slice(6)).sort();
+      const dc=keys.filter(k=>k.indexOf('daily:')===0).map(k=>k.slice(6)).sort();
+      const lLast=dl.length?dl[dl.length-1]:'(无)', cLast=dc.length?dc[dc.length-1]:'(无)';
+      s+='⑤ 数据新旧：本机最新 '+lLast+'（'+dl.length+' 天）　云端最新 '+cLast+'（'+dc.length+' 天）\n';
+      s+='   '+(dc.length>dl.length?('本机落后 '+(dc.length-dl.length)+' 天 → 点「立即同步」'):(dl.length===dc.length?'本机与云端天数一致 ✓':'本机更多（可能有未上传项）'))+'\n';
+      s+='   本机总键 '+lk.length+' 个 / 云端 '+keys.length+' 个';
+    }catch(e){s+='⑤ 本机数据对比失败：'+((e&&e.message)||e)}
     el.textContent=s
   }catch(e){el.textContent='自检出错：\n'+(e.message.slice(0,300))}
 }
@@ -3762,7 +3780,7 @@ document.getElementById('lightbox').addEventListener('click',()=>document.getEle
 
 // ===== PWA: Service Worker + Install Prompt + 更新提示 + 备份引导 =====
 const APP_VER='13';
-const PAGE_VER='v189'; // 部署版本号（与 sw.js 的 CACHE 保持一致），加载即显示到徽章/云面板，不依赖 SW 广播
+const PAGE_VER='v190'; // 部署版本号（与 sw.js 的 CACHE 保持一致），加载即显示到徽章/云面板，不依赖 SW 广播
 // 接收 Service Worker 广播的版本号，显示在「刷新提示」与右下角常驻徽章，让你随时知道实际运行的是哪个版本
 let SW_VER=null;
 try{document.getElementById('verBadge').textContent=PAGE_VER;}catch(e){} // 加载即用部署版本填徽章，不依赖 SW 广播（避免首次未收到消息时停留在 v?，也避开 iOS 底部指示条遮挡）
