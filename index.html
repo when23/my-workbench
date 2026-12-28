@@ -822,7 +822,7 @@ img{max-width:100%;display:block}
 </div>
 <div id="app">
   <div class="header">
-    <h1><span class="header-logo">📝</span>个人工作台<span id="hdrVer" class="ver-tag">v190</span></h1>
+    <h1><span class="header-logo">📝</span>个人工作台<span id="hdrVer" class="ver-tag">v191</span></h1>
     <div class="header-actions">
       <button class="btn btn-ghost" id="exportBtn">📥 导出备份</button>
       <button class="btn btn-ghost" id="importBtn">📤 导入备份</button>
@@ -1287,7 +1287,7 @@ img{max-width:100%;display:block}
   <button class="btn btn-sm" id="backupDismiss">知道了</button>
 </div>
 <div class="update-banner" id="updateBanner">
-  <span id="updateText">✅ 已是最新 v190</span>
+  <span id="updateText">✅ 已是最新 v191</span>
   <button class="btn btn-sm" id="updateReloadBtn">刷新</button>
 </div>
 <div id="verBadge" style="position:fixed;right:8px;bottom:30px;font-size:11px;color:#fff;background:rgba(0,0,0,.5);padding:2px 7px;border-radius:10px;z-index:60;pointer-events:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace">v?</div>
@@ -1455,7 +1455,10 @@ async function _ghGetJson(p){
       const r=await ghApi(p);
       if(r.status===404)return {status:404};
       if(!r.ok)throw new Error('HTTP '+r.status+(r.status===403||r.status===429?' (限流)':''));
-      return await r.json();
+      // v191：先读文本再判 HTML，避免把 <!DOCTYPE html> 当 JSON 解析报 "Unexpected token '<'"
+      const _t=await r.text();
+      if(/^\s*<!doctype|^<html/i.test(_t))throw new Error('返回了网页而非数据（网络/网关异常），请稍后重试');
+      return JSON.parse(_t);
     }catch(e){
       lastE=e;
       const isLimit=/限流/.test(e.message);
@@ -2005,7 +2008,7 @@ async function cloudSelfTest(){
     let keys=[];
     try{
       const r=await ghApi(`/repos/${CLOUD.ghRepo}/contents/${CLOUD.ghPath}/`);
-      if(r.ok){const arr=await r.json();keys=arr.filter(f=>f.name.endsWith('.json')&&f.name!=='_syncsig.json'&&f.name.indexOf(CHUNK_SEP)<0).map(f=>f.name.slice(0,-5))}
+      if(r.ok){const _lt=await r.text();if(/^\s*<!doctype|^<html/i.test(_lt))throw new Error('列表返回网页而非数据（网络/网关异常）');const arr=JSON.parse(_lt);keys=arr.filter(f=>f.name.endsWith('.json')&&f.name!=='_syncsig.json'&&f.name.indexOf(CHUNK_SEP)<0).map(f=>f.name.slice(0,-5))}
       else if(r.status===404){/* 空仓库或目录不存在 */}
       else{const t=await r.text();throw new Error('LIST '+r.status+' '+(t.slice(0,160)))}
     }catch(e){el.textContent='自检列表失败：\n'+(e.message.slice(0,300));return}
@@ -3780,7 +3783,7 @@ document.getElementById('lightbox').addEventListener('click',()=>document.getEle
 
 // ===== PWA: Service Worker + Install Prompt + 更新提示 + 备份引导 =====
 const APP_VER='13';
-const PAGE_VER='v190'; // 部署版本号（与 sw.js 的 CACHE 保持一致），加载即显示到徽章/云面板，不依赖 SW 广播
+const PAGE_VER='v191'; // 部署版本号（与 sw.js 的 CACHE 保持一致），加载即显示到徽章/云面板，不依赖 SW 广播
 // 接收 Service Worker 广播的版本号，显示在「刷新提示」与右下角常驻徽章，让你随时知道实际运行的是哪个版本
 let SW_VER=null;
 try{document.getElementById('verBadge').textContent=PAGE_VER;}catch(e){} // 加载即用部署版本填徽章，不依赖 SW 广播（避免首次未收到消息时停留在 v?，也避开 iOS 底部指示条遮挡）
@@ -4541,7 +4544,7 @@ async function ensureChinaGeo(){
   if(_fpGeo)return _fpGeo;
   if(typeof echarts==='undefined'){showToast('地图组件需联网加载一次','error');return null}
   if(echarts.getMap&&echarts.getMap('china')){_fpGeo=echarts.getMap('china').geoJson;return _fpGeo}
-  try{const res=await fetch(FP_GEO_URL);const geo=await res.json();echarts.registerMap('china',geo);_fpGeo=geo;_fpProvinceCenters={};(geo.features||[]).forEach(f=>{const c=geoCenter(f.geometry);if(c)_fpProvinceCenters[f.properties&&f.properties.name]=c});return geo}
+  try{const res=await fetch(FP_GEO_URL);const _gt=await res.text();if(/^\s*<!doctype|^<html/i.test(_gt))throw new Error('地图数据被网页替代');const geo=JSON.parse(_gt);echarts.registerMap('china',geo);_fpGeo=geo;_fpProvinceCenters={};(geo.features||[]).forEach(f=>{const c=geoCenter(f.geometry);if(c)_fpProvinceCenters[f.properties&&f.properties.name]=c});return geo}
   catch(e){showToast('地图数据加载失败，请刷新重试','error');return null}
 }
 function geoCenter(geom){if(!geom)return null;let minX=180,minY=90,maxX=-180,maxY=-90;const walk=coords=>{if(typeof coords[0]==='number'){const x=coords[0],y=coords[1];if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y}else coords.forEach(walk)};walk(geom.coordinates);if(minX>maxX)return null;return[(minX+maxX)/2,(minY+maxY)/2]}
