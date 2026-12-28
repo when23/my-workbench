@@ -822,7 +822,7 @@ img{max-width:100%;display:block}
 </div>
 <div id="app">
   <div class="header">
-    <h1><span class="header-logo">📝</span>个人工作台<span id="hdrVer" class="ver-tag">v191</span></h1>
+    <h1><span class="header-logo">📝</span>个人工作台<span id="hdrVer" class="ver-tag">v192</span></h1>
     <div class="header-actions">
       <button class="btn btn-ghost" id="exportBtn">📥 导出备份</button>
       <button class="btn btn-ghost" id="importBtn">📤 导入备份</button>
@@ -1287,7 +1287,7 @@ img{max-width:100%;display:block}
   <button class="btn btn-sm" id="backupDismiss">知道了</button>
 </div>
 <div class="update-banner" id="updateBanner">
-  <span id="updateText">✅ 已是最新 v191</span>
+  <span id="updateText">✅ 已是最新 v192</span>
   <button class="btn btn-sm" id="updateReloadBtn">刷新</button>
 </div>
 <div id="verBadge" style="position:fixed;right:8px;bottom:30px;font-size:11px;color:#fff;background:rgba(0,0,0,.5);padding:2px 7px;border-radius:10px;z-index:60;pointer-events:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace">v?</div>
@@ -1330,6 +1330,7 @@ img{max-width:100%;display:block}
       <p style="font-size:12px;color:var(--text-3);margin:12px 0 6px;line-height:1.6">同步对不上时，先点下面「云端自检」：它会报告云端到底读到几个数据项、写读往返是否通。把结果发我即可精准定位。</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
         <button class="btn btn-ghost" onclick="cloudSelfTest()">云端自检（排查同步问题）</button>
+        <button class="btn btn-ghost" onclick="cloudNetDiag()">🌐 网络诊断（连不上时点这个）</button>
       </div>
       <div id="cloudDiag" style="font-size:12px;color:#555;white-space:pre-wrap;line-height:1.7;background:#f6f7f9;padding:8px 10px;border-radius:8px;max-height:180px;overflow:auto"></div>
     </div>
@@ -1414,10 +1415,10 @@ let cloudLastErr='';
 // 提取可读错误信息
 function cloudErrMsg(e){if(!e)return '';if(e.errMsg)return String(e.errMsg);if(e.message)return String(e.message);try{return JSON.stringify(e)}catch(_){return String(e)}}
 // GitHub API 请求封装（api.github.com 支持 CORS，浏览器可直接调用，Token 仅发往 GitHub）
-function ghHeaders(){const h={'Accept':'application/vnd.github+json','Content-Type':'application/json','X-GitHub-Api-Version':'2022-11-28'};if(CLOUD.ghToken)h['Authorization']='Bearer '+CLOUD.ghToken;return h}
+function ghHeaders(withBody){const h={'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};if(withBody)h['Content-Type']='application/json';if(CLOUD.ghToken)h['Authorization']='Bearer '+CLOUD.ghToken;return h}
 // 关键：cache:'no-store' 强制每次请求都走网络，禁止浏览器（尤其 iOS Safari PWA）把 GET 响应缓存到本地，
 // 否则写后立读会命中 Safari 的 HTTP 缓存，读回的是上次（甚至 24 小时前）的旧值，导致「写读往返」误报失败。
-function ghApi(path,opts){return fetch('https://api.github.com'+path,Object.assign({cache:'no-store',headers:ghHeaders()},opts||{}))}
+function ghApi(path,opts){const o=opts||{};return fetch('https://api.github.com'+path,Object.assign({cache:'no-store',headers:ghHeaders(!!o.body)},o))}
 function b64encode(str){const bytes=new TextEncoder().encode(str);let bin='';for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);return btoa(bin)}
 function b64decode(str){str=(str||'').replace(/\s/g,'');const bin=atob(str);const bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);return new TextDecoder().decode(bytes)}
 // 初始化：读取本地配置并探活（用一次轻量请求确认 token / 仓库可用），不加载任何外部脚本
@@ -1995,6 +1996,43 @@ async function resetFromCloud(){
     const fmsg=failed.size?('；'+failed.size+' 个键云端读取失败，稍后自动同步会重试'):'';
     showToast('已以云端为准重置本机（共拉取 '+got+' 项）'+fmsg,'success');
   }catch(e){console.warn('以云端为准重置失败',e);showToast('重置失败（本机数据未改动）：'+(e&&e.message||e),'error')}finally{cloudSyncRunning=false;CLOUD.syncing=false;updateCloudStatus()}
+}
+// 分级网络诊断（v192）：不依赖 CLOUD.enabled，直接读输入框 Token/仓库，逐级定位 Failed to fetch 卡在哪一层
+// ① 裸GET（无自定义头，等同地址栏） ② +Accept（简单头，不触发预检） ③ +Authorization（触发CORS预检） ④ 完整ghApi
+async function cloudNetDiag(){
+  const el=document.getElementById('cloudDiag');
+  if(!el)return;
+  const ti=document.getElementById('ghTokenInput'),ri=document.getElementById('ghRepoInput');
+  const tok=(ti&&ti.value.trim())||CLOUD.ghToken||'';
+  const repo=(ri&&ri.value.trim())||CLOUD.ghRepo||'when23/workbench-sync';
+  const out=[];
+  out.push('【分级网络诊断】页面 '+PAGE_VER+'　SW控制：'+(SW_VER||'未收到')+'　Token长度：'+tok.length+'　仓库：'+repo);
+  const step=async(label,url,opts)=>{
+    try{
+      const t0=Date.now();
+      const r=await fetch(url,opts||{});
+      const txt=await r.text();
+      out.push(label+' → HTTP '+r.status+' ('+(Date.now()-t0)+'ms) '+txt.slice(0,70).replace(/\s+/g,' '));
+      return r.status;
+    }catch(e){
+      out.push(label+' → 失败：'+(e&&e.message||e));
+      return 'ERR';
+    }
+  };
+  el.textContent='诊断中…（约 10 秒）\n'+out.join('\n');
+  await step('① 裸GET api.github.com（无自定义头，等同地址栏）','https://api.github.com',{cache:'no-store'});
+  el.textContent=out.join('\n')+'\n诊断中…';
+  await step('② GET + Accept（简单头，不触发预检）','https://api.github.com',{cache:'no-store',headers:{'Accept':'application/vnd.github+json'}});
+  el.textContent=out.join('\n')+'\n诊断中…';
+  await step('③ GET /user + Authorization（触发CORS预检）','https://api.github.com/user',{cache:'no-store',headers:{'Accept':'application/vnd.github+json','Authorization':'Bearer '+tok}});
+  el.textContent=out.join('\n')+'\n诊断中…';
+  await step('④ 完整ghApi /repos/'+repo,'https://api.github.com/repos/'+repo,{cache:'no-store',headers:ghHeaders(false)});
+  out.push('');
+  if(out[1].indexOf('失败')>=0)out.push('结论：① 裸GET就失败 → 设备到 GitHub 的基础连接被拦或旧版SW拦截（非预检、非PAT），先确认 SW控制='+PAGE_VER);
+  else if(out[3].indexOf('失败')>=0)out.push('结论：①通 ③失败 → 带 Authorization 的跨域请求（CORS预检 OPTIONS）被当前网络拦截，与 PAT 无关');
+  else if(out[4].indexOf('失败')>=0)out.push('结论：仅 ④ 失败 → 仓库名或完整请求头问题，检查仓库名是否为 when23/workbench-sync');
+  else out.push('结论：各级均通 → 网络与认证正常，可点「保存并连接」；若仍失败请把结果发我');
+  el.textContent=out.join('\n');
 }
 // 云端自检：读回 GitHub 仓库 data 目录、并做一次写-读往返，给出可读结论
 async function cloudSelfTest(){
@@ -3783,7 +3821,7 @@ document.getElementById('lightbox').addEventListener('click',()=>document.getEle
 
 // ===== PWA: Service Worker + Install Prompt + 更新提示 + 备份引导 =====
 const APP_VER='13';
-const PAGE_VER='v191'; // 部署版本号（与 sw.js 的 CACHE 保持一致），加载即显示到徽章/云面板，不依赖 SW 广播
+const PAGE_VER='v192'; // 部署版本号（与 sw.js 的 CACHE 保持一致），加载即显示到徽章/云面板，不依赖 SW 广播
 // 接收 Service Worker 广播的版本号，显示在「刷新提示」与右下角常驻徽章，让你随时知道实际运行的是哪个版本
 let SW_VER=null;
 try{document.getElementById('verBadge').textContent=PAGE_VER;}catch(e){} // 加载即用部署版本填徽章，不依赖 SW 广播（避免首次未收到消息时停留在 v?，也避开 iOS 底部指示条遮挡）
